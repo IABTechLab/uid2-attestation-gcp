@@ -76,12 +76,26 @@ public class GcpOperatorKeyRetrieverTest {
     @Test
     public void mapsMissingCredentials() {
         var cause = new IOException("Missing credentials");
-        try (var factory = mockStatic(SecretManagerServiceClient.class)) {
-            factory.when(() -> SecretManagerServiceClient.create(any(SecretManagerServiceSettings.class))).thenThrow(cause);
+        var builder = SecretManagerServiceSettings.newBuilder();
+        builder.setCredentialsProvider(() -> { throw cause; });
+        try (var settings = mockStatic(SecretManagerServiceSettings.class)) {
+            settings.when(SecretManagerServiceSettings::newBuilder).thenReturn(builder);
             var retriever = new GcpOperatorKeyRetriever("projects/123/secrets/s1/versions/v1");
             var error = assertThrows(OperatorKeyRetrievalException.class, retriever::retrieve);
             assertEquals(Reason.PERMISSION_DENIED, error.getReason());
             assertEquals("Missing credentials", error.getMessage());
+            assertSame(cause, error.getCause());
+        }
+    }
+
+    @Test
+    public void doesNotClassifyClientSetupFailureAsPermissionDenied() {
+        var cause = new IOException("Channel setup failed");
+        try (var factory = mockStatic(SecretManagerServiceClient.class)) {
+            factory.when(() -> SecretManagerServiceClient.create(any(SecretManagerServiceSettings.class))).thenThrow(cause);
+            var retriever = new GcpOperatorKeyRetriever("projects/123/secrets/s1/versions/v1");
+            var error = assertThrows(RuntimeException.class, retriever::retrieve);
+            assertFalse(error instanceof OperatorKeyRetrievalException);
             assertSame(cause, error.getCause());
         }
     }

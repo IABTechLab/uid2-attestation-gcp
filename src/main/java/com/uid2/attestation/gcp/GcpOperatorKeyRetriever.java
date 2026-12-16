@@ -44,6 +44,14 @@ public class GcpOperatorKeyRetriever implements IOperatorKeyRetriever {
                 .build();
         var settingsBuilder = SecretManagerServiceSettings.newBuilder();
         settingsBuilder.accessSecretVersionSettings().setRetrySettings(retrySetting);
+        var provider = settingsBuilder.getCredentialsProvider();
+        settingsBuilder.setCredentialsProvider(() -> {
+            try {
+                return provider.getCredentials();
+            } catch (IOException e) {
+                throw new OperatorKeyRetrievalException(Reason.PERMISSION_DENIED, e.getMessage(), e);
+            }
+        });
 
         try(var client = SecretManagerServiceClient.create(settingsBuilder.build())) {
             LOGGER.info(String.format("Load OperatorKey secret (%s).", this.secretVersionName));
@@ -60,7 +68,7 @@ public class GcpOperatorKeyRetriever implements IOperatorKeyRetriever {
                 default -> e;
             };
         } catch (IOException e) {
-            throw new OperatorKeyRetrievalException(Reason.PERMISSION_DENIED, e.getMessage(), e);
+            throw new RuntimeException(e);
         }
     }
 }
