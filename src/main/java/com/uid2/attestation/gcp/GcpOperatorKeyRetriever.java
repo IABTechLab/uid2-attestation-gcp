@@ -1,11 +1,14 @@
 package com.uid2.attestation.gcp;
 
 import com.google.api.gax.retrying.RetrySettings;
+import com.google.api.gax.rpc.ApiException;
 import com.google.cloud.secretmanager.v1.SecretManagerServiceClient;
 import com.google.cloud.secretmanager.v1.SecretManagerServiceSettings;
 import com.google.cloud.secretmanager.v1.SecretVersionName;
 import com.google.common.base.Strings;
 import com.uid2.enclave.IOperatorKeyRetriever;
+import com.uid2.enclave.OperatorKeyRetrievalException;
+import com.uid2.enclave.OperatorKeyRetrievalException.Reason;
 import io.grpc.LoadBalancerRegistry;
 import io.grpc.internal.PickFirstLoadBalancerProvider;
 import org.slf4j.Logger;
@@ -41,6 +44,14 @@ public class GcpOperatorKeyRetriever implements IOperatorKeyRetriever {
                 .build();
         var settingsBuilder = SecretManagerServiceSettings.newBuilder();
         settingsBuilder.accessSecretVersionSettings().setRetrySettings(retrySetting);
+        var provider = settingsBuilder.getCredentialsProvider();
+        settingsBuilder.setCredentialsProvider(() -> {
+            try {
+                return provider.getCredentials();
+            } catch (IOException e) {
+                throw new OperatorKeyRetrievalException(Reason.PERMISSION_DENIED, e.getMessage(), e);
+            }
+        });
 
         try(var client = SecretManagerServiceClient.create(settingsBuilder.build())) {
             LOGGER.info(String.format("Load OperatorKey secret (%s).", this.secretVersionName));
@@ -50,6 +61,12 @@ public class GcpOperatorKeyRetriever implements IOperatorKeyRetriever {
 
             LOGGER.info("OperatorKey secret is loaded.");
             return payload;
+        } catch (ApiException e) {
+            throw switch (e.getStatusCode().getCode()) {
+                case NOT_FOUND -> new OperatorKeyRetrievalException(Reason.NOT_FOUND, "Secret Manager " + secretVersionName, e);
+                case PERMISSION_DENIED, UNAUTHENTICATED -> new OperatorKeyRetrievalException(Reason.PERMISSION_DENIED, e.getMessage(), e);
+                default -> e;
+            };
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
